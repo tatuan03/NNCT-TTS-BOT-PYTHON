@@ -1,16 +1,42 @@
 import discord
 from discord.ext import commands
 import asyncio
+import re
 from services.tts_engine import generate_audio, cleanup_audio
+
+def clean_text(text):
+    # 1. Lọc link, định dạng emoji, và dấu tag @ (Như cũ)
+    text = re.sub(r'http[s]?://\S+', '', text)
+    text = re.sub(r'<a?:\w+:\d+>', '', text)
+    text = text.replace('@', '')
+    text = text.strip()
+    
+    # MỚI - LỚP GIÁP 2: Chống spam đè phím (VD: aaaaaaaa -> aa)
+    # Nếu một chữ cái bị lặp lại từ 4 lần trở lên, tự động ép xuống còn 2 lần
+    text = re.sub(r'(.)\1{3,}', r'\1\1', text)
+    
+    # MỚI - LỚP GIÁP 3: Chống spam lặp từ (VD: alo alo alo alo alo -> alo alo)
+    # Nếu cùng một từ được gõ lặp lại từ 4 lần liên tiếp trở lên, ép xuống còn 2 lần
+    text = re.sub(r'(\b\w+\b)(?:\s+\1){3,}', r'\1 \1', text, flags=re.IGNORECASE)
+    
+    # MỚI - LỚP GIÁP 4: Giới hạn độ dài tuyệt đối (Cắt mỏ neo)
+    # Nếu tin nhắn vẫn quá dài (trên 150 ký tự), dùng kéo cắt bỏ phần đuôi
+    if len(text) > 150:
+        text = text[:150] + "... vân vân"
+        
+    return text
 
 class TTSCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.active_channel_id = None
-        
-        # MỚI: Thêm danh sách chờ và cờ đánh dấu trạng thái
         self.tts_queue = []
         self.is_processing = False
+        
+        # MỚI: Bộ nhớ ngắn hạn để chống spam
+        self.last_author_id = None
+        self.last_message_content = None
+        self.spam_count = 0
 
     @commands.command(name="join", help="Gọi bot vào phòng thoại")
     async def join(self, ctx):
@@ -31,7 +57,6 @@ class TTSCog(commands.Cog):
     @commands.command(name="leave", help="Đuổi bot khỏi phòng")
     async def leave(self, ctx):
         self.active_channel_id = None
-        # MỚI: Xóa sạch hàng đợi khi bot rời phòng
         self.tts_queue.clear() 
         
         if ctx.voice_client:
@@ -40,7 +65,6 @@ class TTSCog(commands.Cog):
         else:
             await ctx.send("Bot hiện không ở trong phòng nào.")
 
-    # MỚI: Hệ thống xử lý hàng đợi (Đã thêm bọc lỗi Try-Catch)
     async def process_queue(self, voice_client):
         self.is_processing = True
         
@@ -49,12 +73,9 @@ class TTSCog(commands.Cog):
                 self.tts_queue.clear()
                 break
                 
-            # Lấy câu đầu tiên ra khỏi hàng đợi
             text = self.tts_queue.pop(0)
             
-            # ĐƯA VÀO KHỐI TRY...EXCEPT ĐỂ BẢO VỆ DÂY CHUYỀN
             try:
-                # Bỏ qua nếu tin nhắn rỗng (chỉ có khoảng trắng)
                 if not text.strip():
                     continue
 
@@ -74,9 +95,8 @@ class TTSCog(commands.Cog):
                 await play_event.wait()
                 
             except Exception as e:
-                # Nếu API từ chối đọc (ví dụ do toàn icon), in ra lỗi và bỏ qua câu này
                 print(f"[BỎ QUA TIN NHẮN] Lỗi khi đọc câu '{text}': {e}")
-                continue # Lệnh này giúp vòng lặp chạy tiếp câu sau thay vì crash
+                continue 
             
         self.is_processing = False
 
@@ -91,11 +111,9 @@ class TTSCog(commands.Cog):
             channel = ctx.message.author.voice.channel
             voice_client = await channel.connect()
 
-        # Thay vì chê bot đang bận, đưa tin nhắn vào hàng đợi
         self.tts_queue.append(text)
         await ctx.send(f"Đã thêm vào hàng đợi: *{text}*")
         
-        # Nếu bộ máy chưa chạy, kích hoạt bộ máy
         if not self.is_processing:
             self.bot.loop.create_task(self.process_queue(voice_client))
 
@@ -108,10 +126,29 @@ class TTSCog(commands.Cog):
             voice_client = message.guild.voice_client
             
             if voice_client and voice_client.is_connected():
-                # Bỏ cái logic return cũ đi, tống thẳng tin nhắn vào hàng đợi
-                self.tts_queue.append(message.content)
                 
-                # Kích hoạt máy đọc nếu nó đang rảnh
+                # MỚI 1: Dùng clean_content thay vì content để dịch ID Tag thành Tên thật
+                cleaned_content = clean_text(message.clean_content)
+                
+                if not cleaned_content:
+                    return
+                    
+                # MỚI 2: Thuật toán chống Spam cùng 1 câu nói
+                if self.last_author_id == message.author.id and self.last_message_content == cleaned_content:
+                    self.spam_count += 1
+                    # Nếu một người nhắn lặp lại câu cũ từ lần thứ 3 trở đi -> Bỏ qua ngay lập tức
+                    if self.spam_count >= 2:
+                        return
+                else:
+                    # Nếu nhắn câu khác, hoặc người khác nhắn -> Đặt lại bộ đếm về 0
+                    self.last_author_id = message.author.id
+                    self.last_message_content = cleaned_content
+                    self.spam_count = 0
+                
+                text_to_read = f"{message.author.display_name} nói {cleaned_content}"
+                
+                self.tts_queue.append(text_to_read)
+                
                 if not self.is_processing:
                     self.bot.loop.create_task(self.process_queue(voice_client))
 

@@ -1,39 +1,29 @@
-import edge_tts
-import uuid
 import os
+import uuid
+import asyncio
+from gtts import gTTS
 
-# Cấu hình giọng đọc mặc định
-DEFAULT_VOICE = "vi-VN-HoaiMyNeural" 
-# Thư mục chứa file âm thanh tạm thời
-TEMP_DIR = "temp_audio"
+# Đảm bảo thư mục lưu file tạm tồn tại
+os.makedirs("temp_audio", exist_ok=True)
 
-# Đảm bảo thư mục lưu file tạm luôn tồn tại
-if not os.path.exists(TEMP_DIR):
-    os.makedirs(TEMP_DIR)
-
-async def generate_audio(text: str, voice: str = DEFAULT_VOICE) -> str:
-    """
-    Nhận văn bản đầu vào và tạo ra file âm thanh mp3.
-    Trả về đường dẫn file để bot Discord phát.
-    """
-    # Tạo tên file ngẫu nhiên để tránh xung đột khi nhiều người gọi cùng lúc
-    file_name = f"{uuid.uuid4().hex}.mp3"
-    file_path = os.path.join(TEMP_DIR, file_name)
+async def generate_audio(text: str) -> str:
+    # Tạo tên file ngẫu nhiên để tránh xung đột khi nhiều người chat cùng lúc
+    file_path = f"temp_audio/{uuid.uuid4()}.mp3"
     
-    # Khởi tạo tiến trình TTS
-    communicate = edge_tts.Communicate(text, voice)
-    
-    # Lưu luồng âm thanh thành file mp3
-    await communicate.save(file_path)
+    # Hàm tạo âm thanh bằng Google TTS
+    def create_tts():
+        # lang='vi' chính là gọi "chị Google" tiếng Việt xuất chuẩn
+        tts = gTTS(text=text, lang='vi', slow=False)
+        tts.save(file_path)
+        
+    # Chạy lệnh mượt mà trong nền để không làm treo hàng đợi (Queue) của Bot
+    await asyncio.to_thread(create_tts)
     
     return file_path
 
 def cleanup_audio(file_path: str):
-    """
-    Xóa file âm thanh sau khi bot đã phát xong để tránh rác server.
-    """
-    if os.path.exists(file_path):
-        try:
+    try:
+        if os.path.exists(file_path):
             os.remove(file_path)
-        except Exception as e:
-            print(f"Lỗi khi xóa file {file_path}: {e}")
+    except Exception as e:
+        print(f"Lỗi khi xóa file tạm: {e}")
