@@ -3,6 +3,8 @@ from discord.ext import commands
 import asyncio
 import re
 from services.tts_engine import generate_audio, cleanup_audio
+import os
+import psutil
 
 def clean_text(text):
     # 1. Lọc link, định dạng emoji, và dấu tag @ (Như cũ)
@@ -45,14 +47,23 @@ class TTSCog(commands.Cog):
             return
         
         channel = ctx.message.author.voice.channel
-        self.active_channel_id = ctx.channel.id 
         
-        if ctx.voice_client is not None:
-            await ctx.voice_client.move_to(channel)
-            await ctx.send(f"Đã chuyển sang phòng: {channel.name}. Sẵn sàng đọc tin nhắn!")
-        else:
-            await channel.connect()
-            await ctx.send(f"Đã tham gia phòng: {channel.name}. Sẵn sàng đọc tin nhắn!")
+        try:
+            if ctx.voice_client is not None:
+                await ctx.voice_client.move_to(channel)
+                self.active_channel_id = ctx.channel.id 
+                await ctx.send(f"Đã chuyển sang phòng: {channel.name}. Sẵn sàng đọc tin nhắn!")
+            else:
+                await channel.connect()
+                self.active_channel_id = ctx.channel.id 
+                await ctx.send(f"Đã tham gia phòng: {channel.name}. Sẵn sàng đọc tin nhắn!")
+                
+        except discord.Forbidden:
+            # Bắt lỗi khi bot không có quyền Connect vào phòng thoại
+            await ctx.send(f"❌ Bot không có quyền truy cập vào phòng thoại **{channel.name}**. Vui lòng mở khóa phòng hoặc cấp quyền cho bot!")
+        except discord.ClientException:
+            # Bắt lỗi khi luồng âm thanh của Discord bị lỗi nội bộ
+            await ctx.send("❌ Đã xảy ra lỗi kết nối âm thanh với Discord. Vui lòng thử lại sau.")
 
     @commands.command(name="leave", help="Đuổi bot khỏi phòng")
     async def leave(self, ctx):
@@ -151,6 +162,41 @@ class TTSCog(commands.Cog):
                 
                 if not self.is_processing:
                     self.bot.loop.create_task(self.process_queue(voice_client))
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self, member, before, after):
+        # Chỉ quan tâm đến sự thay đổi trạng thái của chính con bot
+        if member == self.bot.user:
+            
+            # Case A: Bot bị kick hoặc ngắt kết nối hoàn toàn
+            if after.channel is None:
+                self.active_channel_id = None
+                self.tts_queue.clear()
+                self.is_processing = False
+                print("[HỆ THỐNG] Bot đã bị ngắt kết nối khỏi phòng thoại. Đã dọn dẹp hàng đợi.")
+            
+            # Case B: Bot bị Admin kéo thủ công sang phòng khác
+            elif before.channel is not None and before.channel != after.channel:
+                # Dọn hàng đợi cũ để tránh bot mang tin nhắn từ phòng cũ sang phòng mới đọc
+                self.tts_queue.clear()
+                self.is_processing = False
+                print(f"[HỆ THỐNG] Bot bị chuyển thủ công sang phòng: {after.channel.name}. Đã dọn dẹp hàng đợi.")
+
+    @commands.command(name="stats", help="Xem lượng RAM và CPU bot đang dùng")
+    async def stats(self, ctx):
+        # Lấy ID của tiến trình Python đang chạy bot
+        process = psutil.Process(os.getpid())
+        
+        # Tính toán RAM (từ Byte sang Megabyte)
+        ram_usage = process.memory_info().rss / (1024 * 1024)
+        
+        # Lấy % CPU (interval=0.1 để lấy mẫu trong 0.1 giây)
+        cpu_usage = process.cpu_percent(interval=0.1)
+        
+        # Gửi báo cáo lên Discord
+        await ctx.send(f"📊 **Thông số hệ thống Bot:**\n"
+                       f"- 💾 **RAM:** `{ram_usage:.2f} MB`\n"
+                       f"- ⚙️ **CPU:** `{cpu_usage}%`")
 
 async def setup(bot):
     await bot.add_cog(TTSCog(bot))

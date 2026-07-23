@@ -2,3 +2,4 @@ discord.py[voice]
 gTTS
 PyNaCl
 python-dotenv
+psutil
