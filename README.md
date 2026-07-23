@@ -1,6 +1,6 @@
 # Discord TTS Bot (Auto-Read & Queue System)
 
-Bot Discord chuyển đổi văn bản thành giọng nói (Text-to-Speech) sử dụng thư viện `discord.py` và API Microsoft Edge TTS. Bot được tối ưu hóa cho các kênh đàm thoại trong server với cơ chế xếp hàng thông minh và tự động đọc tin nhắn thường.
+Bot Discord chuyển đổi văn bản thành giọng nói (Text-to-Speech) sử dụng thư viện `discord.py` và API Google TTS. Bot được tối ưu hóa cho các kênh đàm thoại trong server với cơ chế xếp hàng thông minh và tự động đọc tin nhắn thường.
 
 ## 🚀 Tính năng nổi bật
 
